@@ -1,9 +1,12 @@
 """Generate the formal Word (.docx) documentation for the SmartAlarm CHS project."""
 
+import argparse
 from dataclasses import dataclass
+import io
 import logging
 from pathlib import Path
 import sys
+from typing import BinaryIO
 
 # python-docx high-level API: Document, section orientation, alignment enums, and unit helpers
 from docx import Document
@@ -25,7 +28,7 @@ PROOFING_LANGUAGE = "ro-RO"
 # Cover / Title Page metadata (edit placeholders in brackets to match your exact faculty/program)
 APP_TITLE = "Smart Alarm Clock"
 UNIVERSITY_NAME = "Universitatea Politehnica Timișoara"
-FACULTY_NAME = "Facultatea de Automatică șși Calculatoare"
+FACULTY_NAME = "Facultatea de Automatică și Calculatoare"
 PROGRAM_NAME = "CTI-RO"
 YEAR_OF_STUDY = "Anul 4"
 COURSE_NAME = "Codesign Hardware-Software (CHS)"
@@ -311,13 +314,12 @@ def insert_section(doc: Document, section: DocSection) -> None:
 
 
 def build_document(
-    output_path: Path = DEFAULT_OUTPUT,
+    output: Path | BinaryIO = DEFAULT_OUTPUT,
     sections: list[DocSection] | None = None,
     log_path: Path = DEFAULT_LOG,
-) -> Path:
-    """Create a styled Word document and insert available sections."""
+) -> Path | BinaryIO:
+    """Create a styled Word document and write it to a file Path or an in-memory BinaryIO stream."""
     logger = _configure_logger(log_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Document() initializes a blank .docx in memory using python-docx's built-in default template
     doc = Document()
@@ -336,11 +338,34 @@ def build_document(
             continue
         insert_section(doc, DocSection(sectionTitle=section.sectionTitle, sectionFile=resolved_file))
 
-    doc.save(str(output_path))
-    logger.info("Generated document: %s", output_path)
-    return output_path
+    if isinstance(output, Path):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(str(output))
+        logger.info("Generated document: %s", output)
+    else:
+        # python-docx can write the entire .docx ZIP archive directly into a BinaryIO stream (e.g. io.BytesIO)
+        doc.save(output)
+        if output.seekable():
+            output.seek(0)
+        size_bytes = output.getbuffer().nbytes if isinstance(output, io.BytesIO) else -1
+        logger.info("Generated document in memory (%d bytes).", size_bytes)
+
+    return output
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUTPUT
-    build_document(target)
+    parser = argparse.ArgumentParser(description="Generate the SmartAlarm Word documentation.")
+    parser.add_argument(
+        "output",
+        nargs="?",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="Output .docx path (ignored when --memory is set).",
+    )
+    parser.add_argument(
+        "--memory",
+        action="store_true",
+        help="Build the .docx strictly in RAM (io.BytesIO) without writing a .docx file to disk.",
+    )
+    args = parser.parse_args()
+    build_document(io.BytesIO() if args.memory else args.output)

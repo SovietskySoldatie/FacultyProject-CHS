@@ -1,0 +1,3 @@
+[1] - Delightroom, Alarmy - Alarm Clock & Sleep, https://play.google.com/store/apps/details?id=droom.sleepIfUCan (accesat decembrie 2026)
+[2] - Urbandroid, Sleep as Android: Smart alarm, https://play.google.com/store/apps/details?id=com.urbandroid.sleep (accesat decembrie 2026)
+[3] - Kog Creations, I Can't Wake Up! Alarm Clock, https://play.google.com/store/apps/details?id=com.kog.alarmclock (accesat decembrie 2026)

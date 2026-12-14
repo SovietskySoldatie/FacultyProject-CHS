@@ -5,19 +5,22 @@ from dataclasses import dataclass
 import io
 import logging
 from pathlib import Path
+import re
 import sys
 from typing import BinaryIO
 
-# python-docx high-level API: Document, section orientation, alignment enums, and unit helpers
+# python-docx high-level API: Document, section orientation, alignment/table enums, and unit helpers
 from docx import Document
 from docx.enum.section import WD_ORIENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 
 # Low-level OOXML helpers (used for Word XML settings that python-docx doesn't expose directly,
-# such as proofing language <w:lang>, page-number start <w:pgNumType>, and PAGE fields)
+# such as proofing language <w:lang>, page-number start <w:pgNumType>, hyperlinks, and PAGE fields)
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
 # Anchor default paths to this script's folder (docs/), so running from repo root or docs/ works identically
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -310,15 +313,118 @@ def insert_title_page(doc: Document) -> None:
     _add_styled_run(authors_p, "\n".join(TEAM_MEMBERS), font_name="Times New Roman", size_pt=12)
 
 
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
+_TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$")
+
+
+def _add_hyperlink(paragraph, label: str, url: str, font_name: str = "Times New Roman", size_pt: float = 11) -> None:
+    """Insert a clickable Word hyperlink run styled in classic blue underline."""
+    r_id = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), r_id)
+
+    new_run = OxmlElement("w:r")
+    rPr = OxmlElement("w:rPr")
+    rFonts = OxmlElement("w:rFonts")
+    rFonts.set(qn("w:ascii"), font_name)
+    rFonts.set(qn("w:hAnsi"), font_name)
+    rFonts.set(qn("w:cs"), font_name)
+    rPr.append(rFonts)
+
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), "0563C1")
+    rPr.append(color)
+
+    underline = OxmlElement("w:u")
+    underline.set(qn("w:val"), "single")
+    rPr.append(underline)
+
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(int(size_pt * 2)))
+    szCs = OxmlElement("w:szCs")
+    szCs.set(qn("w:val"), str(int(size_pt * 2)))
+    rPr.append(sz)
+    rPr.append(szCs)
+
+    new_run.append(rPr)
+    text_el = OxmlElement("w:t")
+    text_el.text = label
+    new_run.append(text_el)
+    hyperlink.append(new_run)
+    paragraph._p.append(hyperlink)
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    """Split a Markdown pipe-table row into trimmed cell strings."""
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _insert_markdown_table(doc: Document, table_lines: list[str]) -> None:
+    """Render a Markdown pipe-table as a bordered Word table matching the CHS style."""
+    if len(table_lines) < 2:
+        return
+    headers = _split_md_table_row(table_lines[0])
+    # Skip the | :--- | :---: | separator line when present
+    data_start = 2 if _TABLE_SEP_RE.match(table_lines[1].strip()) else 1
+    rows_data = [_split_md_table_row(line) for line in table_lines[data_start:]]
+    num_cols = len(headers)
+
+    table = doc.add_table(rows=1 + len(rows_data), cols=num_cols)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+
+    # First column (feature names) is wider; remaining app columns share the rest of the 16 cm printable width
+    first_col_width = Cm(6.0)
+    other_col_width = Cm(10.0 / max(1, num_cols - 1))
+
+    all_rows = [headers] + rows_data
+    for r_idx, row_values in enumerate(all_rows):
+        is_header = r_idx == 0
+        row_cells = table.rows[r_idx].cells
+        # Repeat header row automatically if table spans a page break
+        if is_header:
+            trPr = table.rows[r_idx]._tr.get_or_add_trPr()
+            trPr.append(OxmlElement("w:tblHeader"))
+
+        for c_idx in range(num_cols):
+            cell = row_cells[c_idx]
+            cell.width = first_col_width if c_idx == 0 else other_col_width
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+
+            p = cell.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT if (c_idx == 0 and not is_header) else WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.line_spacing = 1.0
+
+            val = row_values[c_idx] if c_idx < len(row_values) else ""
+            match = _MD_LINK_RE.fullmatch(val)
+            if match:
+                _add_hyperlink(p, label=match.group(1), url=match.group(2), size_pt=11)
+            else:
+                _add_styled_run(
+                    p,
+                    val,
+                    font_name="Times New Roman",
+                    size_pt=11,
+                    bold=is_header,
+                )
+
+
 def insert_section(doc: Document, section: DocSection) -> None:
     """Insert a DocSection into the document.
 
-    Temporary implementation note:
+    Behavior:
     - Inserts a page break BEFORE the section when `section.pageBreakBefore` is True.
     - Adds `section.sectionTitle` as a chapter heading (`Heading 1`, sans-serif Arial).
-    - Reads `section.sectionFile` as UTF-8 and transfers text verbatim as-is using the
-      document's `Normal` style (one paragraph per line, preserving newlines; Markdown
-      syntax, tables, and images are NOT parsed yet).
+    - Parses Markdown pipe-tables (`| ... |`) into bordered Word tables and renders `Tab.`/`Fig.`
+      captions with the `Caption` style; remaining prose lines are transferred verbatim using
+      the document's `Normal` style (one paragraph per line, preserving newlines).
     """
     if section.pageBreakBefore:
         doc.add_page_break()
@@ -326,11 +432,31 @@ def insert_section(doc: Document, section: DocSection) -> None:
     # Chapter/section subtitle using the configured sans-serif Heading 1 style
     doc.add_paragraph(section.sectionTitle, style="Heading 1")
 
-    # Temporary verbatim text transfer: one Normal paragraph per line preserves newlines
-    # cleanly without introducing soft line breaks (<w:br/>) that stretch justified lines.
-    raw_text = section.sectionFile.read_text(encoding="utf-8")
-    for line in raw_text.splitlines():
+    lines = section.sectionFile.read_text(encoding="utf-8").splitlines()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        stripped = line.strip()
+
+        # Detect Markdown pipe-table blocks (header row + separator row)
+        if stripped.startswith("|") and idx + 1 < len(lines) and _TABLE_SEP_RE.match(lines[idx + 1].strip()):
+            table_lines = [line, lines[idx + 1]]
+            idx += 2
+            while idx < len(lines) and lines[idx].strip().startswith("|"):
+                table_lines.append(lines[idx])
+                idx += 1
+            _insert_markdown_table(doc, table_lines)
+            continue
+
+        # Render Tab. / Fig. captions using the Caption style
+        if stripped.startswith("Tab. ") or stripped.startswith("Fig. "):
+            cap_p = doc.add_paragraph(stripped, style="Caption")
+            cap_p.paragraph_format.keep_with_next = stripped.startswith("Tab. ")
+            idx += 1
+            continue
+
         doc.add_paragraph(line, style="Normal")
+        idx += 1
 
 
 def build_document(

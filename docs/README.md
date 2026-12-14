@@ -26,5 +26,4 @@ Running `build_doc.py` outputs `docs/SmartAlarm_Documentation.docx` (pass a cust
 
 ## Current Section Insertion Behavior
 - Each present section `.md` file optionally inserts a page break **before** the section (controlled per-section via `DocSection.pageBreakBefore`, defaulting to `PAGE_BREAK_BEFORE_SECTION` = `True`, so section 1 breaks off the cover page onto Page 1).
-- It then inserts `sectionTitle` (`Heading 1`, Arial) followed by the file's text copied **as-is** using the `Normal` body style (`Times New Roman` 12 pt, `1.15` spacing, justified), preserving newlines one paragraph per line.
-- Full Markdown parsing (headings, bold/italic, lists, tables, figures, citations) will replace the verbatim copy step in a later pass.
+- It then inserts `sectionTitle` (`Heading 1`, Arial), renders Markdown pipe-tables (`| ... |`) as bordered Word tables (with clickable store hyperlinks) and `Tab.`/`Fig.` lines as `Caption`, while transferring remaining prose lines **as-is** using `Normal` (`Times New Roman` 12 pt, `1.15` spacing, justified).

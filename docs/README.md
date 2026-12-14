@@ -22,4 +22,9 @@ pip install "python-docx>=1.2.0"
 python docs/build_doc.py
 ```
 
-Running `build_doc.py` outputs `docs/SmartAlarm_Documentation.docx` (or pass a custom output path as the first CLI argument).
+Running `build_doc.py` outputs `docs/SmartAlarm_Documentation.docx` (pass a custom path as the first argument, `--memory` to build strictly in RAM, or `--logs` to enable console + `docs/build_doc.log` output).
+
+## Current Section Insertion Behavior
+- Each present section `.md` file optionally inserts a page break **before** the section (controlled per-section via `DocSection.pageBreakBefore`, defaulting to `PAGE_BREAK_BEFORE_SECTION` = `True`, so section 1 breaks off the cover page onto Page 1).
+- It then inserts `sectionTitle` (`Heading 1`, Arial) followed by the file's text copied **as-is** using the `Normal` body style (`Times New Roman` 12 pt, `1.15` spacing, justified), preserving newlines one paragraph per line.
+- Full Markdown parsing (headings, bold/italic, lists, tables, figures, citations) will replace the verbatim copy step in a later pass.

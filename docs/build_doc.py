@@ -38,12 +38,16 @@ TEAM_MEMBERS = [
 ]
 
 
+PAGE_BREAK_BEFORE_SECTION = True  # Easily toggle page break inserted before subsequent sections
+
+
 @dataclass(frozen=True)
 class DocSection:
     """Represents a documentation section mapped to an external Markdown file."""
 
     sectionTitle: str
     sectionFile: Path
+    pageBreakBefore: bool = PAGE_BREAK_BEFORE_SECTION
 
 
 # Ordered list of documentation chapters; relative paths resolve against SCRIPT_DIR (docs/)
@@ -305,16 +309,28 @@ def insert_title_page(doc: Document) -> None:
     _add_styled_run(authors_p, "Membrii echipei:\n", font_name="Times New Roman", size_pt=12, bold=True)
     _add_styled_run(authors_p, "\n".join(TEAM_MEMBERS), font_name="Times New Roman", size_pt=12)
 
-    # End cover page (Page 0) so Chapter 1 begins at the top of Page 1
-    doc.add_page_break()
-
 
 def insert_section(doc: Document, section: DocSection) -> None:
     """Insert a DocSection into the document.
 
-    Intentionally left unimplemented for now.
+    Temporary implementation note:
+    - Inserts a page break BEFORE the section when `section.pageBreakBefore` is True.
+    - Adds `section.sectionTitle` as a chapter heading (`Heading 1`, sans-serif Arial).
+    - Reads `section.sectionFile` as UTF-8 and transfers text verbatim as-is using the
+      document's `Normal` style (one paragraph per line, preserving newlines; Markdown
+      syntax, tables, and images are NOT parsed yet).
     """
-    pass
+    if section.pageBreakBefore:
+        doc.add_page_break()
+
+    # Chapter/section subtitle using the configured sans-serif Heading 1 style
+    doc.add_paragraph(section.sectionTitle, style="Heading 1")
+
+    # Temporary verbatim text transfer: one Normal paragraph per line preserves newlines
+    # cleanly without introducing soft line breaks (<w:br/>) that stretch justified lines.
+    raw_text = section.sectionFile.read_text(encoding="utf-8")
+    for line in raw_text.splitlines():
+        doc.add_paragraph(line, style="Normal")
 
 
 def build_document(
@@ -341,7 +357,14 @@ def build_document(
                 resolved_file,
             )
             continue
-        insert_section(doc, DocSection(sectionTitle=section.sectionTitle, sectionFile=resolved_file))
+        insert_section(
+            doc,
+            DocSection(
+                sectionTitle=section.sectionTitle,
+                sectionFile=resolved_file,
+                pageBreakBefore=section.pageBreakBefore,
+            ),
+        )
 
     if isinstance(output, Path):
         output.parent.mkdir(parents=True, exist_ok=True)

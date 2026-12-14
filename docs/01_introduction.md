@@ -1,5 +1,3 @@
 Proiectul Smart Alarm Clock dezvoltă o aplicație mobilă care îndeplinește rolul de ceas deșteptător, inteligent prin modalitățile de oprire. Alarma nu poate fi oprită printr-o atingere simplă, ci doar prin finalizarea unor acțiuni configurabile: recunoașterea unui obiect cu un model VLM local, scanarea de coduri QR, exerciții fizice sau probe cognitive. Suplimentar, există și un bypass de urgență prin parolă.
-
 Ideea a apărut din problema obișnuită a trezitului de dimineață, când, încă adormit, potențialul utilizator apasă din reflex pe amânare (snooze) sau oprește alarma fără să își dea seama. La un ceas obișnuit durează o singură secundă până când alerta este închisă, ceea ce duce ușor la întârzieri sau la un somn fragmentat și obositor.
-
 În locul unei alarme clasice sau a celor care cer doar un calcul simplu pe ecran, aplicația combină programarea normală a alarmelor cu sarcini care presupun ridicarea din pat și atenție reală. Totul rulează direct pe telefon, fără internet, iar provocările pot fi alese și aleatoriu la fiecare alarmă prin modul „Spontaneous”, păstrând parola de urgență ca ultimă soluție.

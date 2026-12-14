@@ -5,8 +5,9 @@ import logging
 from pathlib import Path
 import sys
 
-# python-docx high-level API: Document, alignment enum, and measurement/color helpers
+# python-docx high-level API: Document, section orientation, alignment enums, and unit helpers
 from docx import Document
+from docx.enum.section import WD_ORIENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 
@@ -21,6 +22,18 @@ DEFAULT_OUTPUT = SCRIPT_DIR / "SmartAlarm_Documentation.docx"
 DEFAULT_LOG = SCRIPT_DIR / "build_doc.log"
 PROOFING_LANGUAGE = "ro-RO"
 
+# Cover / Title Page metadata (edit placeholders in brackets to match your exact faculty/program)
+APP_TITLE = "Smart Alarm Clock"
+UNIVERSITY_NAME = "Universitatea Politehnica Timișoara"
+FACULTY_NAME = "Facultatea de Automatică șși Calculatoare"
+PROGRAM_NAME = "CTI-RO"
+YEAR_OF_STUDY = "Anul 4"
+COURSE_NAME = "Codesign Hardware-Software (CHS)"
+TEAM_MEMBERS = [
+    "Iordăchescu Vlad-Alexandru",
+    "Szatmari Alex-Levente",
+]
+
 
 @dataclass(frozen=True)
 class DocSection:
@@ -32,12 +45,12 @@ class DocSection:
 
 # Ordered list of documentation chapters; relative paths resolve against SCRIPT_DIR (docs/)
 SECTIONS: list[DocSection] = [
-    DocSection(sectionTitle="1. Introduction", sectionFile=Path("01_introduction.md")),
+    DocSection(sectionTitle="1. Introducere", sectionFile=Path("01_introduction.md")),
     DocSection(sectionTitle="2. State of the art", sectionFile=Path("02_state_of_the_art.md")),
-    DocSection(sectionTitle="3. Design and implementation", sectionFile=Path("03_design_and_implementation.md")),
-    DocSection(sectionTitle="4. Usage", sectionFile=Path("04_usage.md")),
-    DocSection(sectionTitle="5. Results", sectionFile=Path("05_results.md")),
-    DocSection(sectionTitle="References", sectionFile=Path("06_references.md")),
+    DocSection(sectionTitle="3. Design și implementare", sectionFile=Path("03_design_and_implementation.md")),
+    DocSection(sectionTitle="4. Utilizare", sectionFile=Path("04_usage.md")),
+    DocSection(sectionTitle="5. Rezultate și concluzii", sectionFile=Path("05_results.md")),
+    DocSection(sectionTitle="Referințe", sectionFile=Path("06_references.md")),
 ]
 
 
@@ -62,13 +75,22 @@ def _configure_logger(log_path: Path) -> logging.Logger:
     return logger
 
 
-def _set_style_language(style, lang_code: str = PROOFING_LANGUAGE) -> None:
-    """Set Word proofing language (<w:lang w:val="..."/>) on a Word style.
+def _apply_rpr_font_and_lang(element, font_name: str, lang_code: str = PROOFING_LANGUAGE) -> None:
+    """Set <w:rFonts> and <w:lang> on a style or run element's <w:rPr> XML node.
 
-    python-docx does not have a built-in property for spellcheck language, so we edit
-    the style's underlying <w:rPr> (Run Properties) XML element directly.
+    Setting ascii, hAnsi, and cs prevents Word from falling back to Calibri on Romanian diacritics
+    (ș, ț, ă, î, â), and <w:lang> tells Word which spellcheck dictionary to apply.
     """
-    rPr = style.element.get_or_add_rPr()
+    rPr = element.get_or_add_rPr()
+
+    rFonts = rPr.find(qn("w:rFonts"))
+    if rFonts is None:
+        rFonts = OxmlElement("w:rFonts")
+        rPr.insert(0, rFonts)
+    rFonts.set(qn("w:ascii"), font_name)
+    rFonts.set(qn("w:hAnsi"), font_name)
+    rFonts.set(qn("w:cs"), font_name)
+
     lang = rPr.find(qn("w:lang"))
     if lang is None:
         lang = OxmlElement("w:lang")
@@ -86,7 +108,6 @@ def _set_style_font(
     lang_code: str = PROOFING_LANGUAGE,
 ) -> None:
     """Apply font family, typography, and proofing language to a python-docx style."""
-    # High-level python-docx font settings (stored in word/styles.xml)
     font = style.font
     font.name = font_name
     font.size = Pt(size_pt)
@@ -95,18 +116,28 @@ def _set_style_font(
     if color is not None:
         font.color.rgb = color
 
-    # Word uses separate font slots in <w:rFonts> (ascii, hAnsi for diacritics, cs for complex script).
-    # Setting all three prevents Word from falling back to Calibri on characters like ș, ț, ă, î, â.
-    rPr = style.element.get_or_add_rPr()
-    rFonts = rPr.find(qn("w:rFonts"))
-    if rFonts is None:
-        rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    rFonts.set(qn("w:ascii"), font_name)
-    rFonts.set(qn("w:hAnsi"), font_name)
-    rFonts.set(qn("w:cs"), font_name)
+    _apply_rpr_font_and_lang(style.element, font_name, lang_code)
 
-    _set_style_language(style, lang_code)
+
+def _add_styled_run(
+    paragraph,
+    text: str,
+    font_name: str,
+    size_pt: float,
+    bold: bool = False,
+    italic: bool = False,
+    color: RGBColor = RGBColor(0x00, 0x00, 0x00),
+    lang_code: str = PROOFING_LANGUAGE,
+):
+    """Append a formatted text run to a paragraph with explicit font and proofing language."""
+    run = paragraph.add_run(text)
+    run.font.name = font_name
+    run.font.size = Pt(size_pt)
+    run.font.bold = bold
+    run.font.italic = italic
+    run.font.color.rgb = color
+    _apply_rpr_font_and_lang(run._r, font_name, lang_code)
+    return run
 
 
 def _set_page_number_start(section, start: int = 0) -> None:
@@ -166,6 +197,7 @@ def configure_general_style(doc: Document) -> None:
     Follows the CHS documentation formatting rules:
     - Body text: Times New Roman 12 pt, 1.15 line spacing, justified alignment, ro-RO proofing.
     - Chapter/section headings: sans-serif (Arial).
+    - Page layout: Portrait A4 (21.0 x 29.7 cm), 2.5 cm margins.
     - Page numbering: Arabic numerals bottom-center, different first page, starting at 0.
     """
     # doc.styles holds named Word styles (editing "Normal" affects all default body paragraphs)
@@ -178,9 +210,9 @@ def configure_general_style(doc: Document) -> None:
 
     if "Title" in doc.styles:
         title_style = doc.styles["Title"]
-        _set_style_font(title_style, font_name="Arial", size_pt=20, bold=True, color=RGBColor(0x00, 0x00, 0x00))
+        _set_style_font(title_style, font_name="Arial", size_pt=28, bold=True, color=RGBColor(0x00, 0x00, 0x00))
         title_style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        title_style.paragraph_format.space_after = Pt(12)
+        title_style.paragraph_format.space_after = Pt(8)
 
     # Headings use sans-serif Arial; keep_with_next prevents orphan headings at the bottom of a page
     heading_specs = [
@@ -204,8 +236,9 @@ def configure_general_style(doc: Document) -> None:
         caption_style.paragraph_format.space_before = Pt(3)
         caption_style.paragraph_format.space_after = Pt(8)
 
-    # A new Document() starts with one default section in doc.sections (A4 size + standard 2.5 cm margins)
+    # All pages use Portrait A4 (21.0 x 29.7 cm) with 2.5 cm margins
     for section in doc.sections:
+        section.orientation = WD_ORIENT.PORTRAIT
         section.page_width = Cm(21.0)
         section.page_height = Cm(29.7)
         section.top_margin = Cm(2.5)
@@ -237,11 +270,36 @@ def resolve_section_path(section: DocSection) -> Path:
 
 
 def insert_title_page(doc: Document) -> None:
-    """Insert the cover/title page (app title, teammate names, and page break to Page 1).
+    """Insert the cover/title page (Page 0) followed by a page break to Page 1."""
+    # Main Title: larger Arial, horizontally centered, positioned slightly above vertical center on A4
+    title_p = doc.add_paragraph(style="Title")
+    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_p.paragraph_format.space_before = Pt(240)
+    title_p.paragraph_format.space_after = Pt(0)
+    _add_styled_run(title_p, APP_TITLE, font_name="Arial", size_pt=28, bold=True)
 
-    Intentionally left unimplemented for now.
-    """
-    pass
+    # Academic institution/program block positioned right above the student names
+    meta_p = doc.add_paragraph()
+    meta_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    meta_p.paragraph_format.line_spacing = 1.15
+    meta_p.paragraph_format.space_before = Pt(170)
+    meta_p.paragraph_format.space_after = Pt(10)
+    _add_styled_run(meta_p, f"{UNIVERSITY_NAME}\n", font_name="Times New Roman", size_pt=12, bold=True)
+    _add_styled_run(meta_p, f"{FACULTY_NAME}\n", font_name="Times New Roman", size_pt=12)
+    _add_styled_run(meta_p, f"{PROGRAM_NAME} — {YEAR_OF_STUDY}\n", font_name="Times New Roman", size_pt=12)
+    _add_styled_run(meta_p, f"{COURSE_NAME}", font_name="Times New Roman", size_pt=12)
+
+    # Team members block directly beneath the academic details (Surname First-Middle format)
+    authors_p = doc.add_paragraph()
+    authors_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    authors_p.paragraph_format.line_spacing = 1.15
+    authors_p.paragraph_format.space_before = Pt(0)
+    authors_p.paragraph_format.space_after = Pt(0)
+    _add_styled_run(authors_p, "Membrii echipei:\n", font_name="Times New Roman", size_pt=12, bold=True)
+    _add_styled_run(authors_p, "\n".join(TEAM_MEMBERS), font_name="Times New Roman", size_pt=12)
+
+    # End cover page (Page 0) so Chapter 1 begins at the top of Page 1
+    doc.add_page_break()
 
 
 def insert_section(doc: Document, section: DocSection) -> None:

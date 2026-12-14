@@ -5,7 +5,17 @@
     - [x] Add and decompose project requirements (`reqs/requirements.md`)
     - [x] Decompose specifications into formal specs (`specs/formal specs.md`)
     - [ ] Add and decompose project requirements (`reqs/reqs.md`)
-    - [ ] Add documentations (`docs`)
+    - [ ] Add formal documentations (`docs`)
+        - [x] Add root `.gitignore` excluding generated `.docx`/`.pdf` documentation artifacts
+        - [x] Add `python-docx` generator script (`docs/build_doc.py`) and document workflow (`docs/README.md`)
+        - [ ] Capture each documentation section in a separate `.md` file inside `docs/`:
+            1. Introduction
+            2. State of the art
+            3. Design and implementation
+            4. Usage
+            5. Results
+            6. References
+        - [ ] Extend `docs/build_doc.py` to compile section `.md` files into `docs/SmartAlarm_Documentation.docx` with per-section formatting
 - [ ] Define project architecture
     - [ ] Hardware-Software codesign partitioning
         - [ ] Identify hardware architecture and platform constraints (sensors, camera, NPU/GPU acceleration, power/wake-locks)

@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import dataclass
 import io
+import itertools
 import logging
 from pathlib import Path
 import re
@@ -315,29 +316,49 @@ def insert_title_page(doc: Document) -> None:
 
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 _TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$")
+_REF_DEF_RE = re.compile(r"^\[(\d+)\]\s*(?:-|–|\.)\s+")
+_CITATION_GROUP_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
 
-def _add_hyperlink(paragraph, label: str, url: str, font_name: str = "Times New Roman", size_pt: float = 11) -> None:
-    """Insert a clickable Word hyperlink run styled in classic blue underline."""
-    r_id = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
+def _append_hyperlink(
+    paragraph,
+    label: str,
+    *,
+    url: str | None = None,
+    anchor: str | None = None,
+    font_name: str = "Times New Roman",
+    size_pt: float = 12,
+    bold: bool = False,
+    blue_underlined: bool = True,
+) -> None:
+    """Append a clickable Word <w:hyperlink> element targeting an external URL or internal bookmark."""
     hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), r_id)
+    if url is not None:
+        r_id = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
+        hyperlink.set(qn("r:id"), r_id)
+    elif anchor is not None:
+        # Internal Word links use w:anchor="<bookmark_name>" (no relationship ID needed)
+        hyperlink.set(qn("w:anchor"), anchor)
 
     new_run = OxmlElement("w:r")
     rPr = OxmlElement("w:rPr")
+
     rFonts = OxmlElement("w:rFonts")
     rFonts.set(qn("w:ascii"), font_name)
     rFonts.set(qn("w:hAnsi"), font_name)
     rFonts.set(qn("w:cs"), font_name)
     rPr.append(rFonts)
 
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "0563C1")
-    rPr.append(color)
+    if bold:
+        rPr.append(OxmlElement("w:b"))
 
-    underline = OxmlElement("w:u")
-    underline.set(qn("w:val"), "single")
-    rPr.append(underline)
+    if blue_underlined:
+        color = OxmlElement("w:color")
+        color.set(qn("w:val"), "0563C1")
+        rPr.append(color)
+        underline = OxmlElement("w:u")
+        underline.set(qn("w:val"), "single")
+        rPr.append(underline)
 
     sz = OxmlElement("w:sz")
     sz.set(qn("w:val"), str(int(size_pt * 2)))
@@ -346,12 +367,88 @@ def _add_hyperlink(paragraph, label: str, url: str, font_name: str = "Times New 
     rPr.append(sz)
     rPr.append(szCs)
 
+    lang = OxmlElement("w:lang")
+    lang.set(qn("w:val"), PROOFING_LANGUAGE)
+    rPr.append(lang)
+
     new_run.append(rPr)
     text_el = OxmlElement("w:t")
+    text_el.set(qn("xml:space"), "preserve")
     text_el.text = label
     new_run.append(text_el)
     hyperlink.append(new_run)
     paragraph._p.append(hyperlink)
+
+
+def _add_bookmark_to_paragraph(paragraph, bookmark_name: str, bookmark_id: int) -> None:
+    """Wrap a paragraph's contents with Word <w:bookmarkStart>/<w:bookmarkEnd> tags."""
+    p_el = paragraph._p
+    bm_start = OxmlElement("w:bookmarkStart")
+    bm_start.set(qn("w:id"), str(bookmark_id))
+    bm_start.set(qn("w:name"), bookmark_name)
+
+    bm_end = OxmlElement("w:bookmarkEnd")
+    bm_end.set(qn("w:id"), str(bookmark_id))
+
+    # Place bookmarkStart right after <w:pPr> (if present) so schema order stays valid
+    pPr = p_el.find(qn("w:pPr"))
+    insert_idx = list(p_el).index(pPr) + 1 if pPr is not None else 0
+    p_el.insert(insert_idx, bm_start)
+    p_el.append(bm_end)
+
+
+def _add_text_with_citations(
+    paragraph,
+    text: str,
+    *,
+    font_name: str = "Times New Roman",
+    size_pt: float = 12,
+    bold: bool = False,
+    known_ref_ids: set[str] | None = None,
+) -> None:
+    """Add text to a paragraph, turning [N] and [N, M] citations into internal bookmark links."""
+    pos = 0
+    for match in _CITATION_GROUP_RE.finditer(text):
+        if match.start() > pos:
+            _add_styled_run(paragraph, text[pos:match.start()], font_name=font_name, size_pt=size_pt, bold=bold)
+
+        ids = [part.strip() for part in match.group(1).split(",")]
+        all_known = known_ref_ids is None or all(ref_id in known_ref_ids for ref_id in ids)
+
+        if not all_known:
+            _add_styled_run(paragraph, match.group(0), font_name=font_name, size_pt=size_pt, bold=bold)
+        elif len(ids) == 1:
+            # Single citation [1] links directly to bookmark ref_1 (black, no underline for academic look)
+            _append_hyperlink(
+                paragraph,
+                match.group(0),
+                anchor=f"ref_{ids[0]}",
+                font_name=font_name,
+                size_pt=size_pt,
+                bold=bold,
+                blue_underlined=False,
+            )
+        else:
+            # Multi-citation [1, 2] links each reference number individually
+            _add_styled_run(paragraph, "[", font_name=font_name, size_pt=size_pt, bold=bold)
+            for i, ref_id in enumerate(ids):
+                if i > 0:
+                    _add_styled_run(paragraph, ", ", font_name=font_name, size_pt=size_pt, bold=bold)
+                _append_hyperlink(
+                    paragraph,
+                    ref_id,
+                    anchor=f"ref_{ref_id}",
+                    font_name=font_name,
+                    size_pt=size_pt,
+                    bold=bold,
+                    blue_underlined=False,
+                )
+            _add_styled_run(paragraph, "]", font_name=font_name, size_pt=size_pt, bold=bold)
+
+        pos = match.end()
+
+    if pos < len(text):
+        _add_styled_run(paragraph, text[pos:], font_name=font_name, size_pt=size_pt, bold=bold)
 
 
 def _split_md_table_row(line: str) -> list[str]:
@@ -364,7 +461,11 @@ def _split_md_table_row(line: str) -> list[str]:
     return [cell.strip() for cell in stripped.split("|")]
 
 
-def _insert_markdown_table(doc: Document, table_lines: list[str]) -> None:
+def _insert_markdown_table(
+    doc: Document,
+    table_lines: list[str],
+    known_ref_ids: set[str] | None = None,
+) -> None:
     """Render a Markdown pipe-table as a bordered Word table matching the CHS style."""
     if len(table_lines) < 2:
         return
@@ -405,26 +506,43 @@ def _insert_markdown_table(doc: Document, table_lines: list[str]) -> None:
             val = row_values[c_idx] if c_idx < len(row_values) else ""
             match = _MD_LINK_RE.fullmatch(val)
             if match:
-                _add_hyperlink(p, label=match.group(1), url=match.group(2), size_pt=11)
+                _append_hyperlink(p, label=match.group(1), url=match.group(2), size_pt=11, blue_underlined=True)
             else:
-                _add_styled_run(
+                _add_text_with_citations(
                     p,
                     val,
                     font_name="Times New Roman",
                     size_pt=11,
                     bold=is_header,
+                    known_ref_ids=known_ref_ids,
                 )
 
 
-def insert_section(doc: Document, section: DocSection) -> None:
+def _collect_reference_ids(section_files: list[Path]) -> set[str]:
+    """Pre-scan section files for `[N] - ...` reference definitions so citations link safely."""
+    ref_ids: set[str] = set()
+    for path in section_files:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = _REF_DEF_RE.match(line.strip())
+            if match:
+                ref_ids.add(match.group(1))
+    return ref_ids
+
+
+def insert_section(
+    doc: Document,
+    section: DocSection,
+    known_ref_ids: set[str] | None = None,
+    bookmark_counter: itertools.count | None = None,
+) -> None:
     """Insert a DocSection into the document.
 
     Behavior:
     - Inserts a page break BEFORE the section when `section.pageBreakBefore` is True.
     - Adds `section.sectionTitle` as a chapter heading (`Heading 1`, sans-serif Arial).
-    - Parses Markdown pipe-tables (`| ... |`) into bordered Word tables and renders `Tab.`/`Fig.`
-      captions with the `Caption` style; remaining prose lines are transferred verbatim using
-      the document's `Normal` style (one paragraph per line, preserving newlines).
+    - Parses Markdown pipe-tables (`| ... |`) into bordered Word tables, renders `Tab.`/`Fig.`
+      captions with the `Caption` style, bookmarks `[N] - ...` reference entries, and converts
+      inline `[N]` / `[N, M]` citations into internal Word bookmark links.
     """
     if section.pageBreakBefore:
         doc.add_page_break()
@@ -432,6 +550,7 @@ def insert_section(doc: Document, section: DocSection) -> None:
     # Chapter/section subtitle using the configured sans-serif Heading 1 style
     doc.add_paragraph(section.sectionTitle, style="Heading 1")
 
+    counter = bookmark_counter if bookmark_counter is not None else itertools.count(1)
     lines = section.sectionFile.read_text(encoding="utf-8").splitlines()
     idx = 0
     while idx < len(lines):
@@ -445,7 +564,7 @@ def insert_section(doc: Document, section: DocSection) -> None:
             while idx < len(lines) and lines[idx].strip().startswith("|"):
                 table_lines.append(lines[idx])
                 idx += 1
-            _insert_markdown_table(doc, table_lines)
+            _insert_markdown_table(doc, table_lines, known_ref_ids=known_ref_ids)
             continue
 
         # Render Tab. / Fig. captions using the Caption style
@@ -455,7 +574,18 @@ def insert_section(doc: Document, section: DocSection) -> None:
             idx += 1
             continue
 
-        doc.add_paragraph(line, style="Normal")
+        # Reference entry definition: add a Word bookmark `ref_<N>` so inline [N] citations jump here
+        ref_match = _REF_DEF_RE.match(stripped)
+        if ref_match:
+            p = doc.add_paragraph(style="Normal")
+            _add_styled_run(p, line, font_name="Times New Roman", size_pt=12)
+            _add_bookmark_to_paragraph(p, bookmark_name=f"ref_{ref_match.group(1)}", bookmark_id=next(counter))
+            idx += 1
+            continue
+
+        p = doc.add_paragraph(style="Normal")
+        if line:
+            _add_text_with_citations(p, line, font_name="Times New Roman", size_pt=12, known_ref_ids=known_ref_ids)
         idx += 1
 
 
@@ -474,6 +604,7 @@ def build_document(
     insert_title_page(doc)
 
     active_sections = SECTIONS if sections is None else sections
+    resolved_sections: list[DocSection] = []
     for section in active_sections:
         resolved_file = resolve_section_path(section)
         if not resolved_file.is_file():
@@ -483,13 +614,22 @@ def build_document(
                 resolved_file,
             )
             continue
-        insert_section(
-            doc,
+        resolved_sections.append(
             DocSection(
                 sectionTitle=section.sectionTitle,
                 sectionFile=resolved_file,
                 pageBreakBefore=section.pageBreakBefore,
-            ),
+            )
+        )
+
+    known_ref_ids = _collect_reference_ids([s.sectionFile for s in resolved_sections])
+    bookmark_counter = itertools.count(1)
+    for resolved_section in resolved_sections:
+        insert_section(
+            doc,
+            resolved_section,
+            known_ref_ids=known_ref_ids,
+            bookmark_counter=bookmark_counter,
         )
 
     if isinstance(output, Path):

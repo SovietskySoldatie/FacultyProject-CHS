@@ -9,13 +9,16 @@
         - [x] Add root `.gitignore` excluding generated `.docx`/`.pdf` documentation artifacts
         - [x] Add `python-docx` generator script (`docs/build_doc.py`) and document workflow (`docs/README.md`)
         - [ ] Capture each documentation section in a separate `.md` file inside `docs/`:
-            1. Introduction
-            2. State of the art
-            3. Design and implementation
-            4. Usage
-            5. Results
-            6. References
-        - [ ] Extend `docs/build_doc.py` to compile section `.md` files into `docs/SmartAlarm_Documentation.docx` with per-section formatting
+            - [x] 1. Introduction (`docs/01_introduction.md`)
+            - [x] 2. State of the art (`docs/02_state_of_the_art.md`)
+            - [ ] 3. Design and implementation (`docs/03_design_and_implementation.md`)
+            - [ ] 4. Usage (`docs/04_usage.md`)
+            - [ ] 5. Results (`docs/05_results.md`)
+            - [x] 6. References (`docs/06_references.md` — initial entries `[1]`–`[3]`)
+        - [ ] Extend `docs/build_doc.py` to compile section `.md` files into `docs/SmartAlarm_Documentation.docx` with per-section formatting:
+            - [x] General typography, portrait A4 layout, `ro-RO` proofing, cover page, page numbering (`start=0`, different first page)
+            - [x] Section insertion with `DocSection.pageBreakBefore`, `Tab.`/`Fig.` captions, Markdown tables, external store hyperlinks, and internal `[N]` citation-to-bookmark links
+            - [ ] Remaining Markdown elements for later chapters (subheadings, lists, inline bold/italic, figures/images)
 - [ ] Define project architecture
     - [ ] Hardware-Software codesign partitioning
         - [ ] Identify hardware architecture and platform constraints (sensors, camera, NPU/GPU acceleration, power/wake-locks)

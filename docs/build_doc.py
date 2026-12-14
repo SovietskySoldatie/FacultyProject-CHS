@@ -57,14 +57,18 @@ SECTIONS: list[DocSection] = [
 ]
 
 
-def _configure_logger(log_path: Path) -> logging.Logger:
-    """Create a logger that writes warnings/info to both console and log_path."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+def _configure_logger(log_path: Path, enable_logs: bool = False) -> logging.Logger:
+    """Create a logger; when enable_logs is False (default), silence all console and file output."""
     logger = logging.getLogger("smartalarm.docs")
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
     logger.propagate = False
 
+    if not enable_logs:
+        logger.addHandler(logging.NullHandler())
+        return logger
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     formatter = logging.Formatter("%(levelname)s: %(message)s")
 
     console_handler = logging.StreamHandler(sys.stdout)
@@ -317,9 +321,10 @@ def build_document(
     output: Path | BinaryIO = DEFAULT_OUTPUT,
     sections: list[DocSection] | None = None,
     log_path: Path = DEFAULT_LOG,
+    enable_logs: bool = False,
 ) -> Path | BinaryIO:
     """Create a styled Word document and write it to a file Path or an in-memory BinaryIO stream."""
-    logger = _configure_logger(log_path)
+    logger = _configure_logger(log_path, enable_logs=enable_logs)
 
     # Document() initializes a blank .docx in memory using python-docx's built-in default template
     doc = Document()
@@ -367,5 +372,11 @@ if __name__ == "__main__":
         action="store_true",
         help="Build the .docx strictly in RAM (io.BytesIO) without writing a .docx file to disk.",
     )
+    parser.add_argument(
+        "--logs",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable console and file logging (docs/build_doc.log). Disabled by default.",
+    )
     args = parser.parse_args()
-    build_document(io.BytesIO() if args.memory else args.output)
+    build_document(io.BytesIO() if args.memory else args.output, enable_logs=args.logs)

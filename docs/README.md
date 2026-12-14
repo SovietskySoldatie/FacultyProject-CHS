@@ -12,9 +12,13 @@ This folder holds the modular Markdown sources and Python generator script for t
   5. Results
   6. References
 
+## Requirements
+- Python 3.x
+- `python-docx>=1.2.0`
+
 ## How to Generate
 ```powershell
-pip install python-docx
+pip install "python-docx>=1.2.0"
 python docs/build_doc.py
 ```
 

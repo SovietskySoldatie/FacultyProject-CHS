@@ -57,7 +57,7 @@ class DocSection:
 # Ordered list of documentation chapters; relative paths resolve against SCRIPT_DIR (docs/)
 SECTIONS: list[DocSection] = [
     DocSection(sectionTitle="1. Introducere", sectionFile=Path("01_introduction.md")),
-    DocSection(sectionTitle="2. State of the art", sectionFile=Path("02_state_of_the_art.md")),
+    DocSection(sectionTitle="2. State of the art", sectionFile=Path("02_state_of_the_art.md"), pageBreakBefore=False),
     DocSection(sectionTitle="3. Design și implementare", sectionFile=Path("03_design_and_implementation.md")),
     DocSection(sectionTitle="4. Utilizare", sectionFile=Path("04_usage.md")),
     DocSection(sectionTitle="5. Rezultate și concluzii", sectionFile=Path("05_results.md")),
